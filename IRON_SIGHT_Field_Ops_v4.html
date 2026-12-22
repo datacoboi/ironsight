@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>IRON SIGHT — Field Ops V4</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#080e13;color:#edf2f5;font-family:system-ui,Arial}
+#app{height:100%;display:flex;flex-direction:column}header{min-height:48px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 14px;background:#101923;border-bottom:1px solid #2b3b46}
+.brand{font-weight:900;letter-spacing:2px;color:#e5edf2}.stats{display:flex;gap:clamp(8px,2vw,20px);font-size:12px;font-weight:800;font-variant-numeric:tabular-nums;flex-wrap:wrap}.stat span{color:#d7a247}
+#stage{position:relative;flex:1;min-height:0;background:#17232b}canvas{width:100%;height:100%;display:block;cursor:crosshair}
+#cross{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:25px;color:#fff;text-shadow:0 1px 4px #000;pointer-events:none}
+#hint{position:absolute;bottom:9px;left:50%;transform:translateX(-50%);background:#071019d9;padding:6px 10px;border:1px solid #40505a;border-radius:6px;color:#dce5e9;font-size:11px;white-space:nowrap;pointer-events:none}
+#toast{position:absolute;top:60px;left:50%;transform:translateX(-50%);font-size:14px;font-weight:900;letter-spacing:1px;text-shadow:0 2px 5px #000;pointer-events:none}
+#overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:#050b10e8;padding:14px;overflow:auto}
+.panel{width:min(570px,96vw);max-height:96%;overflow:auto;background:linear-gradient(145deg,#17232d,#0e171f);border:1px solid #53636d;border-radius:13px;padding:22px;box-shadow:0 18px 70px #000b;text-align:center}
+h1{margin:0 0 4px;letter-spacing:4px;font-size:clamp(25px,5vw,38px)}.sub{color:#d3a14f;font-weight:800;letter-spacing:2px;font-size:12px}.panel p{line-height:1.5;color:#c3cfd6;font-size:13px}
+button,select{background:#d5a044;color:#111b20;border:0;border-radius:7px;padding:10px 15px;font-weight:900;letter-spacing:.5px;cursor:pointer;font-size:13px}
+button:hover{background:#f0bb5d}.choices{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:14px 0}.choice{background:#24333d;color:#eaf0f3;border:1px solid #53636d;text-align:left;padding:10px;border-radius:8px}.choice.selected{border:2px solid #e3ad4e;background:#34434b}.choice b{display:block;color:#e4ad50;margin-bottom:4px}.choice small{font-weight:500;letter-spacing:0;color:#c3cfd6;line-height:1.3}
+.row{display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap;margin:10px 0}.row label{font-size:12px;color:#cbd6dc;font-weight:700}#hpbar{height:5px;width:100%;background:#b74c43;transition:width .15s}
+@media(max-width:620px){header{align-items:flex-start;flex-direction:column}.stats{width:100%;justify-content:space-between;font-size:10px}.choices{grid-template-columns:1fr}#hint{font-size:9px;max-width:96%;overflow:hidden}.panel{padding:15px}}
+</style></head>
+<body><div id="app">
+<header><div class="brand">IRON SIGHT <span style="color:#d5a044">/ FIELD OPS V4 — VISIBILITY FIX</span></div>
+<div class="stats"><div class="stat" id="health">HP <span>100</span></div><div class="stat" id="ammo">AMMO <span>12 / 72</span></div><div class="stat" id="weapon">WEAPON <span>PISTOL</span></div><div class="stat" id="grenades">GRENADES <span>3</span></div><div class="stat" id="wave">WAVE <span>1</span></div><div class="stat" id="score">SCORE <span>0000</span></div></div></header>
+<div id="stage"><canvas id="game"></canvas><div id="cross">+</div><div id="toast"></div><div id="hint">WASD move · Mouse aim · Click fire · R reload · 1/2 weapons · G grenade · Shift sprint · Esc pause</div>
+<div id="overlay"><div class="panel"><div class="sub">OFFLINE SINGLE-PLAYER</div><h1>IRON SIGHT</h1><p id="message">FIELD OPS // SELECT YOUR LOADOUT AND DEPLOY<br>Survive increasingly difficult enemy waves across three combat zones.</p>
+<div class="row"><label for="mapSelect">COMBAT ZONE</label><select id="mapSelect"><option value="yard">Training Yard</option><option value="depot">Cargo Depot</option><option value="bunker">Bunker Complex</option></select></div>
+<div style="text-align:left;font-size:12px;color:#d7a247;font-weight:900;letter-spacing:1px">SELECT PRIMARY WEAPON</div>
+<div class="choices"><button class="choice selected" data-gun="PISTOL"><b>01 / PISTOL</b><small>12 rounds · precise · balanced damage</small></button><button class="choice" data-gun="RIFLE"><b>02 / ASSAULT RIFLE</b><small>30 rounds · fast fire · steady damage</small></button><button class="choice" data-gun="SHOTGUN"><b>03 / SHOTGUN</b><small>6 shells · close range · heavy damage</small></button></div>
+<p>WASD move · Mouse aim · Left click shoot · R reload · G throw grenade · Shift sprint · Esc pause</p><button id="start">DEPLOY</button></div></div>
+</div><div id="hpbar"></div></div>
+<script>
+(()=>{
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d'),overlay=document.getElementById('overlay');
+let W=900,H=560,keys={},active=false,last=0,flash=0,damageFlash=0,toastTime=0,hitMarker=0;
+const FOV=Math.PI/3;
+let player={x:0,y:0,a:0,hp:100},score=0,wave=1,enemies=[],ammo=12,reserve=72,reload=0,weapon='PISTOL',cooldown=0,grenades=3,grenadeCooldown=0,zone='yard';
+const guns={PISTOL:{mag:12,rate:.28,spread:.065,damage:1,ammo:72},RIFLE:{mag:30,rate:.105,spread:.045,damage:1,ammo:120},SHOTGUN:{mag:6,rate:.7,spread:.16,damage:3,ammo:30}};
+const maps={
+yard:["1111111111111111","1000000000000001","1011000100110001","1000000000000001","1001100000011001","1000000000000001","1010001100010001","1000000000000001","1000000000000001","1111111111111111"],
+depot:["1111111111111111","1000000000000001","1011100011101001","1000000000000001","1000100000100001","1000100000100001","1000000000000001","1011100011101001","1000000000000001","1111111111111111"],
+bunker:["1111111111111111","1000000000000001","1010111011101001","1000100000100001","1000101100100001","1000000000000001","1011100010111001","1000000000000001","1000000000000001","1111111111111111"]
+};
+let audio=null;
+function resize(){const r=canvas.getBoundingClientRect();W=canvas.width=Math.max(1,Math.floor(r.width*devicePixelRatio));H=canvas.height=Math.max(1,Math.floor(r.height*devicePixelRatio))}
+new ResizeObserver(resize).observe(canvas);resize();
+function wall(x,y){let m=maps[zone],ix=Math.floor(x+8),iy=Math.floor(y+5);return iy<0||iy>=m.length||ix<0||ix>=m[0].length||m[iy][ix]==='1'}
+function tone(freq,dur,type='square',vol=.03){try{audio=audio||new(window.AudioContext||window.webkitAudioContext)();let o=audio.createOscillator(),g=audio.createGain();o.type=type;o.frequency.value=freq;g.gain.value=vol;o.connect(g);g.connect(audio.destination);o.start();g.gain.exponentialRampToValueAtTime(.001,audio.currentTime+dur);o.stop(audio.currentTime+dur)}catch(e){}}
+function notify(s){document.getElementById('toast').textContent=s;toastTime=1.5}
+function spawnWave(){enemies=[];let count=4+wave*2;for(let i=0;i<count;i++){let x,y,tries=0;do{x=Math.random()*10-5;y=Math.random()*6-3;tries++}while((wall(x,y)||Math.hypot(x,y)<3)&&tries<500);let kind=Math.random()<.22?'runner':(Math.random()<.28?'scout':'guard');enemies.push({x,y,hp:wave>3?3:2,alive:true,attack:Math.random()*.8,kind})}notify('WAVE '+wave+' // HOSTILES INBOUND')}
+function reset(){zone=document.getElementById('mapSelect').value;player={x:0,y:0,a:0,hp:100};score=0;wave=1;weapon=selectedGun;ammo=guns[weapon].mag;reserve=guns[weapon].ammo;reload=0;cooldown=0;grenades=3;grenadeCooldown=0;spawnWave();active=true;overlay.style.display='none';canvas.requestPointerLock?.();tone(420,.08)}
+function showMenu(title,msg){active=false;overlay.style.display='flex';overlay.querySelector('h1').textContent=title;document.getElementById('message').innerHTML=msg;document.exitPointerLock?.()}
+function end(title,msg){showMenu(title,msg+'<br>Final score: '+score);document.getElementById('start').textContent='DEPLOY AGAIN'}
+function norm(a){return (a+Math.PI)%(Math.PI*2)-Math.PI}
+function cast(a){let d=0;while(d<20){d+=.025;if(wall(player.x+Math.cos(a)*d,player.y+Math.sin(a)*d))return d}return 20}
+function fire(){if(!active||reload>0||cooldown>0)return;let gun=guns[weapon];if(ammo<=0){notify('EMPTY — PRESS R TO RELOAD');tone(130,.08);return}ammo--;cooldown=gun.rate;flash=.09;tone(weapon==='RIFLE'?115:weapon==='SHOTGUN'?85:190,.07,weapon==='RIFLE'?'sawtooth':'square',.05);
+let candidates=[];for(const e of enemies)if(e.alive){let a=norm(Math.atan2(e.y-player.y,e.x-player.x)-player.a),d=Math.hypot(e.x-player.x,e.y-player.y);if(Math.abs(a)<gun.spread&&d<cast(player.a+a)+.1)candidates.push({e,d,a})}
+if(weapon==='SHOTGUN'){for(const c of candidates)if(c.d<5){c.e.hp-=gun.damage;if(c.e.hp<=0)kill(c.e)}}else if(candidates.length){candidates.sort((a,b)=>a.d-b.d);let target=candidates[0];target.e.hp-=gun.damage;hitMarker=.12;if(target.e.hp<=0)kill(target.e)}
+}
+function kill(e){if(!e.alive)return;e.alive=false;score+=e.kind==='runner'?150:e.kind==='scout'?175:100;tone(520,.045,'sine',.025);if(enemies.every(x=>!x.alive)){wave++;setTimeout(()=>{if(active)spawnWave()},900)}}
+function reloadGun(){let mag=guns[weapon].mag;if(active&&ammo<mag&&reserve>0&&reload<=0){reload=weapon==='RIFLE'?1.35:weapon==='SHOTGUN'?1.5:1.05;notify('RELOADING');tone(260,.05)}}
+function throwGrenade(){if(!active||grenades<=0||grenadeCooldown>0)return;grenades--;grenadeCooldown=1.1;flash=.16;tone(65,.3,'sawtooth',.07);let blastX=player.x+Math.cos(player.a)*3.2,blastY=player.y+Math.sin(player.a)*3.2;let hit=0;for(const e of enemies)if(e.alive){let d=Math.hypot(e.x-blastX,e.y-blastY);if(d<2.5&&cast(Math.atan2(e.y-player.y,e.x-player.x))>Math.hypot(e.x-player.x,e.y-player.y)-.3){e.hp-=Math.max(1,Math.ceil(4-d));hit++;if(e.hp<=0)kill(e)}}notify('GRENADE DETONATED // '+hit+' TARGETS HIT')}
+function update(dt){if(!active)return;cooldown=Math.max(0,cooldown-dt);grenadeCooldown=Math.max(0,grenadeCooldown-dt);if(reload>0){reload-=dt;if(reload<=0){let n=Math.min(guns[weapon].mag-ammo,reserve);ammo+=n;reserve-=n;tone(440,.06)}}
+let speed=(keys.Shift?4.2:2.7)*dt,dx=0,dy=0;if(keys.w||keys.ArrowUp){dx+=Math.cos(player.a)*speed;dy+=Math.sin(player.a)*speed}if(keys.s||keys.ArrowDown){dx-=Math.cos(player.a)*speed;dy-=Math.sin(player.a)*speed}if(keys.a){dx+=Math.cos(player.a-Math.PI/2)*speed;dy+=Math.sin(player.a-Math.PI/2)*speed}if(keys.d){dx+=Math.cos(player.a+Math.PI/2)*speed;dy+=Math.sin(player.a+Math.PI/2)*speed}if(!wall(player.x+dx,player.y))player.x+=dx;if(!wall(player.x,player.y+dy))player.y+=dy;
+for(const e of enemies)if(e.alive){let a=Math.atan2(player.y-e.y,player.x-e.x),dist=Math.hypot(player.x-e.x,player.y-e.y),speedAI=e.kind==='runner'?.9:e.kind==='scout'?.35:.48;let canSee=cast(a)>dist-.25;
+if(e.kind==='scout'&&dist<7&&canSee){e.attack-=dt;if(e.attack<=0){player.hp=Math.max(0,player.hp-5);e.attack=1.7;damageFlash=.14;tone(95,.08,'sawtooth',.025)}}else if(dist>1.05){let nx=e.x+Math.cos(a)*dt*speedAI,ny=e.y+Math.sin(a)*dt*speedAI;if(!wall(nx,e.y))e.x=nx;if(!wall(e.x,ny))e.y=ny}else{e.attack-=dt;if(e.attack<=0){player.hp=Math.max(0,player.hp-(e.kind==='runner'?10:7));e.attack=1;damageFlash=.18;tone(75,.12,'sawtooth',.04)}}}
+flash=Math.max(0,flash-dt);damageFlash=Math.max(0,damageFlash-dt);hitMarker=Math.max(0,hitMarker-dt);toastTime=Math.max(0,toastTime-dt);
+if(player.hp<=0)end('MISSION FAILED','Your position has been overrun.');document.getElementById('health').innerHTML='HP <span>'+player.hp+'</span>';document.getElementById('ammo').innerHTML='AMMO <span>'+ammo+' / '+reserve+'</span>';document.getElementById('weapon').innerHTML='WEAPON <span>'+weapon+'</span>';document.getElementById('grenades').innerHTML='GRENADES <span>'+grenades+'</span>';document.getElementById('wave').innerHTML='WAVE <span>'+wave+'</span>';document.getElementById('score').innerHTML='SCORE <span>'+String(score).padStart(4,'0')+'</span>';document.getElementById('hpbar').style.width=player.hp+'%';document.getElementById('toast').style.opacity=toastTime?1:0}
+function draw(){ctx.clearRect(0,0,W,H);let horizon=H*.48,sky=ctx.createLinearGradient(0,0,0,horizon);sky.addColorStop(0,'#263f52');sky.addColorStop(1,'#91a3a5');ctx.fillStyle=sky;ctx.fillRect(0,0,W,horizon);let floor=ctx.createLinearGradient(0,horizon,0,H);floor.addColorStop(0,'#62695c');floor.addColorStop(1,'#252d2b');ctx.fillStyle=floor;ctx.fillRect(0,horizon,W,H-horizon);let zbuf=[];
+for(let x=0;x<W;x+=3){let a=player.a+(x/W-.5)*FOV,d=cast(a)*Math.cos(a-player.a),h=Math.min(H*1.5,H/(d*.72)),y=horizon-h/2,shade=Math.max(32,145-d*7);zbuf[Math.floor(x/3)]=d;ctx.fillStyle=`rgb(${shade*.72},${shade*.82},${shade*.88})`;ctx.fillRect(x,y,3,h);if(d<12){ctx.fillStyle='rgba(0,0,0,.15)';ctx.fillRect(x,y,3,h)}}
+let vis=enemies.filter(e=>e.alive).map(e=>({e,d:Math.hypot(e.x-player.x,e.y-player.y),a:norm(Math.atan2(e.y-player.y,e.x-player.x)-player.a)})).filter(o=>Math.abs(o.a)<FOV*.75).sort((a,b)=>b.d-a.d);
+for(const o of vis){let sx=(.5+o.a/FOV)*W,h=Math.min(H*1.2,H/(o.d*.82)),w=h*.43,y=horizon-h*.52,zi=zbuf[Math.max(0,Math.min(zbuf.length-1,Math.floor(sx/3)))];if(o.d>zi+.2)continue;ctx.fillStyle='#1b2327';ctx.fillRect(sx-w*.5,y+h*.35,w,h*.65);ctx.fillStyle='#e2b995';ctx.beginPath();ctx.arc(sx,y+h*.22,h*.12,0,Math.PI*2);ctx.fill();ctx.fillStyle=o.e.kind==='runner'?'#e17a45':o.e.kind==='scout'?'#b49be8':'#9dbb69';ctx.fillRect(sx-w*.5,y+h*.35,w,h*.38);ctx.fillStyle='#222b2e';ctx.fillRect(sx-w*.12,y+h*.44,w*.24,h*.05);ctx.fillStyle='#f1d36b';ctx.fillRect(sx-w*.18,y-7,w*.36,4)}
+ctx.fillStyle='#10171b';ctx.beginPath();ctx.moveTo(W*.42,H);ctx.lineTo(W*.455,H*.79);ctx.lineTo(W*.55,H*.79);ctx.lineTo(W*.60,H);ctx.fill();ctx.fillStyle='#59676c';ctx.fillRect(W*.482,H*.77,W*.036,H*.12);if(weapon==='RIFLE'){ctx.fillStyle='#202a2e';ctx.fillRect(W*.53,H*.80,W*.12,H*.035)}if(weapon==='SHOTGUN'){ctx.fillStyle='#202a2e';ctx.fillRect(W*.51,H*.78,W*.14,H*.045)}
+if(flash){ctx.fillStyle='#ffd36a';ctx.beginPath();ctx.arc(W*.5,H*.70,20+Math.random()*16,0,Math.PI*2);ctx.fill()}if(damageFlash){ctx.fillStyle=`rgba(190,25,20,${damageFlash*1.2})`;ctx.fillRect(0,0,W,H)}
+if(hitMarker){ctx.strokeStyle='#fff';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(W/2-10,H/2-10);ctx.lineTo(W/2-4,H/2-4);ctx.moveTo(W/2+10,H/2-10);ctx.lineTo(W/2+4,H/2-4);ctx.moveTo(W/2-10,H/2+10);ctx.lineTo(W/2-4,H/2+4);ctx.moveTo(W/2+10,H/2+10);ctx.lineTo(W/2+4,H/2+4);ctx.stroke()}}
+let selectedGun='PISTOL';document.querySelectorAll('[data-gun]').forEach(b=>b.onclick=()=>{selectedGun=b.dataset.gun;document.querySelectorAll('[data-gun]').forEach(x=>x.classList.toggle('selected',x===b))});
+document.getElementById('start').onclick=reset;
+document.addEventListener('keydown',e=>{keys[e.key]=true;if(e.key.toLowerCase()==='r')reloadGun();if(e.key.toLowerCase()==='g')throwGrenade();if(e.key==='1')switchGun('PISTOL');if(e.key==='2')switchGun('RIFLE');if(e.key==='3')switchGun('SHOTGUN')});
+document.addEventListener('keyup',e=>keys[e.key]=false);
+function switchGun(g){if(weapon===g||!active)return;weapon=g;ammo=Math.min(ammo,guns[g].mag);notify(g+' SELECTED');tone(330,.04)}
+document.addEventListener('mousemove',e=>{if(active&&document.pointerLockElement===canvas)player.a+=e.movementX*.0025});
+canvas.addEventListener('click',()=>{if(active){if(document.pointerLockElement!==canvas)canvas.requestPointerLock?.();else fire()}});
+document.addEventListener('mousedown',e=>{if(active&&e.button===0&&document.pointerLockElement===canvas)fire()});
+document.addEventListener('pointerlockchange',()=>{if(active&&!document.pointerLockElement)showMenu('PAUSED','Mission paused.<br>Press deploy to restart the mission.')});
+function loop(t){let dt=Math.min(.05,(t-last)/1000||0);last=t;update(dt);draw();requestAnimationFrame(loop)}requestAnimationFrame(loop);
+})();
+</script></body></html>
